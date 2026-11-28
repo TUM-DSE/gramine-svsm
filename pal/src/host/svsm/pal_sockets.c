@@ -3747,7 +3747,9 @@ bool pal_svsm_sock_writable(PAL_HANDLE handle) {
      * SHARED socket the credit is a frame at the mux head, so route it before
      * asking - a poll(POLLOUT)/epoll writer (Go netpoll, asyncio, nginx) is
      * otherwise readied only when some reader happens to route the head. */
-    if (sock_shares(handle) && sock_no_credit(handle)) {
+    /* diagnostic (route-gate-diag, 2026-11-28): only under the O(1) wake - with wake-all the writer's own
+     * send loop routes the head, as on ledger 34 */
+    if (g_pal_svsm_o1_wake && sock_shares(handle) && sock_no_credit(handle)) {
         struct pal_chan_ring rin;
         ring_for(handle, &rin, NULL);
         (void)mux_poll_route(handle, &rin);
@@ -3790,7 +3792,8 @@ pal_wait_flags_t pal_svsm_sock_wait_ready(PAL_HANDLE handle, pal_wait_flags_t wa
      * SeBS uploader streaming to storage through netsvc) sat on an unrouted
      * credit until its PAL_SOCK_PARK_US bound (200 ms). Safe here: the router
      * defers what needs the heap (g_pal_svsm_sched_deferred) to the thread. */
-    if (sock_shares(handle) && (want & (PAL_WAIT_WRITE | PAL_SVSM_WAIT_CREDIT))) {
+    /* diagnostic (route-gate-diag, 2026-11-28): only under the O(1) wake, see writable() */
+    if (g_pal_svsm_o1_wake && sock_shares(handle) && (want & (PAL_WAIT_WRITE | PAL_SVSM_WAIT_CREDIT))) {
         struct pal_chan_ring rin;
         ring_for(handle, &rin, NULL);
         (void)mux_poll_route(handle, &rin);
