@@ -944,6 +944,10 @@ noreturn void pal_svsm_main(void)
              *   port    = 8080      # or "*": any port the application binds
              *   max     = 256       # open inbound connections on it, at most
              *   backlog = 64        # offers not yet accepted, at most
+             *   shared  = true      # optional, default false: share the port with
+             *                       # other vaults that ask the same - the network
+             *                       # service spreads its connections over them,
+             *                       # if the host exposed it as shared (/share)
              *
              * Measured, so a verifier sees every port the vault answers on.
              * Without [svsm.net] speaking mvnet there is nobody to ask. */
@@ -973,6 +977,10 @@ noreturn void pal_svsm_main(void)
                     pal_svsm_fail("svsm.inbound.max is not 0..65535", i);
                 if (toml_int_in(t, "backlog", 0, &backlog) < 0 || backlog < 0 || backlog > 65535)
                     pal_svsm_fail("svsm.inbound.backlog is not 0..65535", i);
+                bool shared = false;
+                if (toml_bool_in(t, "shared", false, &shared) < 0)
+                    pal_svsm_fail("svsm.inbound.shared is not a boolean", i);
+                e->shared  = shared;
                 e->port    = (uint16_t)port;
                 e->max     = (uint16_t)max;
                 e->backlog = (uint16_t)backlog;

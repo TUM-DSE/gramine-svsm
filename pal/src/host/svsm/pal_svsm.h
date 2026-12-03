@@ -302,6 +302,7 @@ struct pal_svsm_inbound {
     uint16_t port;
     uint16_t max;
     uint16_t backlog;
+    bool     shared;   /* share the port with other vaults (FRONTEND-MULTI-NGINX.md) */
 };
 extern struct pal_svsm_inbound g_pal_svsm_inbound[PAL_SVSM_MAX_INBOUND];
 extern unsigned g_pal_svsm_ninbound;
