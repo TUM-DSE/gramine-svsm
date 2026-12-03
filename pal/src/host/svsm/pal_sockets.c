@@ -363,6 +363,11 @@ struct pal_mvnet_accept_rep {
 #define PAL_MVNET_REF_INBOUND_OFF   8
 #define PAL_MVNET_REF_INBOUND_PORT  9
 #define PAL_MVNET_REF_INBOUND_TAKEN 10
+/* A shared LISTEN on a port the host did not expose as shared (inbound=P/share). */
+#define PAL_MVNET_REF_INBOUND_NOSHARE 13
+/* LISTEN: addr[0] bit 0 - share the port with the other vaults that ask the
+ * same ([[svsm.inbound]] shared = true; netsvc's MVNET_LISTEN_SHARED). */
+#define PAL_MVNET_LISTEN_SHARED 0x01
 
 /* Windows already handed to a handle - by `connect`, which opened one, or by
  * `accept`, which found one. A bit per window, which is also how the monitor
@@ -1680,20 +1685,20 @@ static bool mvnet_wait(PAL_HANDLE handle, pal_wait_flags_t want, uint32_t seen,
  * and *out_detail (may be NULL) the refusal's detail byte if refused. */
 static int mvnet_exchange(PAL_HANDLE handle, struct pal_socket_addr* addr,
                           uint8_t proto, uint16_t local_port, uint8_t op,
-                          uint32_t listen_flags, struct pal_mvnet_rep* out_rep,
-                          uint16_t* out_detail);
+                          uint32_t listen_flags, bool listen_shared,
+                          struct pal_mvnet_rep* out_rep, uint16_t* out_detail);
 
 static int mvnet_handshake(PAL_HANDLE handle, struct pal_socket_addr* addr,
                            uint8_t proto, uint16_t local_port,
                            struct pal_mvnet_rep* out_rep) {
-    return mvnet_exchange(handle, addr, proto, local_port, PAL_MVNET_OP_CONNECT, 0, out_rep,
-                          NULL);
+    return mvnet_exchange(handle, addr, proto, local_port, PAL_MVNET_OP_CONNECT, 0, false,
+                          out_rep, NULL);
 }
 
 static int mvnet_exchange(PAL_HANDLE handle, struct pal_socket_addr* addr,
                           uint8_t proto, uint16_t local_port, uint8_t op,
-                          uint32_t listen_flags, struct pal_mvnet_rep* out_rep,
-                          uint16_t* out_detail) {
+                          uint32_t listen_flags, bool listen_shared,
+                          struct pal_mvnet_rep* out_rep, uint16_t* out_detail) {
     bool listen = op == PAL_MVNET_OP_LISTEN;
     /* TCP must name a peer; UDP must not. For a datagram socket the peer
      * travels with each datagram, so an address here would be either
@@ -1713,6 +1718,9 @@ static int mvnet_exchange(PAL_HANDLE handle, struct pal_socket_addr* addr,
     if (listen) {
         req.port  = local_port;
         req.flags = listen_flags;
+        /* addr is unused (0) for an exclusive LISTEN, as it always was */
+        if (listen_shared)
+            req.addr[0] = PAL_MVNET_LISTEN_SHARED;
     } else if (proto == PAL_MVNET_PROTO_TCP) {
         req.port = ntohs(addr->ipv4.port);
         memcpy(req.addr, &addr->ipv4.addr, 4);
@@ -2404,7 +2412,8 @@ static int inb_listen(PAL_HANDLE handle, const struct pal_svsm_inbound* e, unsig
     memset(&rep, 0, sizeof(rep));
     uint16_t detail = 0;
     rc = mvnet_exchange(handle, NULL, PAL_MVNET_PROTO_TCP, handle->sock.listen_port,
-                        PAL_MVNET_OP_LISTEN, (max & 0xffff) | (bl << 16), &rep, &detail);
+                        PAL_MVNET_OP_LISTEN, (max & 0xffff) | (bl << 16), e->shared, &rep,
+                        &detail);
     if (rc < 0) {
         pal_svsm_mux_release(handle->sock.conn_id);
         handle->sock.conn_id = 0;
@@ -2416,7 +2425,8 @@ static int inb_listen(PAL_HANDLE handle, const struct pal_svsm_inbound* e, unsig
             return -PAL_ERROR_STREAMEXIST;    /* EADDRINUSE (libos ip.c) */
         case PAL_MVNET_REF_INBOUND_OFF:
         case PAL_MVNET_REF_INBOUND_PORT:
-            return -PAL_ERROR_DENIED;         /* the host exposes no such port */
+        case PAL_MVNET_REF_INBOUND_NOSHARE:
+            return -PAL_ERROR_DENIED;         /* the host exposes no such port (shared) */
         default:
             return rc;
         }
